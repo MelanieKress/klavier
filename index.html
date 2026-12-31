@@ -85,6 +85,15 @@
   .badge { background:var(--card2); border-radius:999px; padding:6px 12px; font-size:14px; opacity:.35; }
   .badge.got { opacity:1; background:#4a3f9e; }
   audio { width:100%; margin:10px 0; }
+  .lane { display:flex; gap:7px; justify-content:center; align-items:center; min-height:44px; margin:6px 0; }
+  .lane span { padding:6px 11px; border-radius:10px; background:#15122e; color:var(--soft); font-weight:700; }
+  .lane span.half { padding:6px 7px; font-size:14px; }
+  .lane span.cur { background:var(--acc); color:#2a1a00; transform:scale(1.18); }
+  .lane span.hit { background:#2f7d5a; color:#fff; }
+  .lane span.miss { background:#8a3b48; color:#fff; }
+  .cover { flex:0 0 46px; height:46px; border-radius:12px; display:grid; place-items:center; font-size:22px; margin-right:13px; }
+  .song .tx { min-width:0; }
+  .song .tx b, .song .tx span { display:block; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 </style>
 </head>
 <body>
@@ -97,10 +106,24 @@ const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>'
 
 /* ================= Speicher ================= */
 const STORE = 'milenas-klavier-v2';
-const data = { songs:[], stars:{}, tol:1, band:true, voice:true, pairs:{}, rec:{}, streak:{ last:'', n:0 }, tempo:{}, pat:{}, lvl:{}, flags:{} };
+const data = { songs:[], stars:{}, tol:1, band:true, voice:true, pairs:{}, rec:{}, streak:{ last:'', n:0 }, tempo:{}, pat:{}, lvl:{}, tr:{}, flags:{} };
 try { Object.assign(data, JSON.parse(localStorage.getItem(STORE) || '{}')); } catch (e) {}
 const save = () => { try { localStorage.setItem(STORE, JSON.stringify(data)); } catch (e) {} };
 
+/* Poplieder: nur Akkordfolgen, vereinfacht, aus mehreren Akkordsammlungen abgeglichen. Kein Text, keine Melodie.
+   Ein Punkt zwischen zwei Akkorden (F#m.G) heißt: beide teilen sich einen Takt. easy = Halbtonschritte zur leichteren Tonart. */
+const POP = [
+  { id:'p1', title:'Golden', artist:'HUNTR/X, aus „KPop Demon Hunters“', icon:'✨', orig:123, tempo:80, easy:0,
+    hint:'G-Dur. Vier Akkorde, fast nur weiße Tasten.', parts:[{ name:'Strophe', chords:'C G D Em' }, { name:'Refrain', chords:'C D G.D Em' }] },
+  { id:'p2', title:'The Fate of Ophelia', artist:'Taylor Swift', icon:'🌊', orig:124, tempo:80, easy:-5,
+    hint:'Eine Folge aus vier Akkorden trägt Strophe und Refrain.', parts:[{ name:'Strophe und Refrain', chords:'Gm Dm F C' }] },
+  { id:'p3', title:'Lush Life', artist:'Zara Larsson', icon:'🌴', orig:98, tempo:70, easy:-3,
+    hint:'Dieselben vier Akkorde laufen durch das ganze Lied.', parts:[{ name:'Strophe und Refrain', chords:'Eb Cm Gm F' }] },
+  { id:'p4', title:'Vielleicht Vielleicht', artist:'MilleniumKid & JBS', icon:'💭', orig:140, tempo:76, easy:-2,
+    hint:'h-Moll. Die Reihenfolge der Akkorde bitte am Lied gegenhören, hier gab es nur eine Quelle.', parts:[{ name:'Refrain', chords:'Bm A G F#m' }] },
+  { id:'p5', title:'Tau mich auf', artist:'Zartmann', icon:'❄️', orig:125, tempo:76, easy:-2,
+    hint:'D-Dur. Im zweiten und vierten Takt wechselt der Akkord in der Taktmitte.', parts:[{ name:'Strophe und Refrain', chords:'D F#m.G Bm F#m.A' }] }
+];
 const BUILTIN = [
   { id:'b1', title:'Die vier Zauberakkorde', hint:'Mit diesen vier Akkorden lassen sich sehr viele bekannte Lieder begleiten.', tempo:76, parts:[{ name:'Strophe', chords:'C G Am F' }, { name:'Refrain', chords:'F G C Am' }] },
   { id:'b2', title:'Moll-Stimmung', hint:'Dieselben Akkorde, aber mit a-Moll am Anfang. Klingt gleich ganz anders.', tempo:76, parts:[{ name:'Strophe', chords:'Am F C G' }, { name:'Refrain', chords:'F C G Am' }] },
@@ -109,7 +132,7 @@ const BUILTIN = [
   { id:'b5', title:'Nachdenklich', hint:'Beginnt in e-Moll und wird dann heller.', tempo:80, parts:[{ name:'Strophe', chords:'Em C G D' }, { name:'Refrain', chords:'G D Em C' }] },
   { id:'b6', title:'Die B-Runde', hint:'Hier kommt der Akkord Bb mit einer schwarzen Taste dazu.', tempo:72, parts:[{ name:'Strophe', chords:'Dm Bb F C' }, { name:'Refrain', chords:'Bb F C Dm' }] }
 ];
-const allSongs = () => BUILTIN.concat(data.songs);
+const allSongs = () => POP.concat(BUILTIN, data.songs);
 const findSong = id => allSongs().find(s => s.id === id);
 const tempoOf = s => data.tempo[s.id] || s.tempo || 76;
 const lvlOf = s => data.lvl[s.id] || 1;
@@ -142,10 +165,19 @@ function parseChord(text) {
   return { name:t, pcs:iv.map(i => (pc + i) % 12), notes:iv.map(i => base + i) };
 }
 function parseSeq(text) {
-  const tokens = text.split(/[\s,|]+/).filter(Boolean);
-  return { seq:tokens.map(parseChord).filter(Boolean), bad:tokens.filter(t => !parseChord(t)) };
+  const tokens = text.split(/[\s,|]+/).filter(Boolean), seq = [], bad = [], good = [];
+  tokens.forEach(t => {
+    const ps = t.split('.').map(parseChord);
+    if (ps.length > 2 || ps.some(x => !x)) return bad.push(t);
+    good.push(t);
+    ps.forEach(c => seq.push({ ...c, beats:ps.length === 2 ? 2 : 4 }));
+  });
+  return { seq, bad, tokens:good };
 }
-const songParts = s => s.parts.map(p => ({ name:p.name, seq:parseSeq(p.chords).seq }));
+const SHARP = ['C','C#','D','Eb','E','F','F#','G','Ab','A','Bb','B'];
+const transpose = (chords, st) => st ? chords.replace(/([A-H])(#|b)?/g, (m, r, a) => SHARP[(ROOT[r] + (a === '#' ? 1 : a === 'b' ? 11 : 0) + st + 120) % 12]) : chords;
+const shiftOf = s => s.easy && data.tr[s.id] ? s.easy : 0;
+const songParts = s => s.parts.map(p => ({ name:p.name, seq:parseSeq(transpose(p.chords, shiftOf(s))).seq }));
 const uniqChords = list => list.filter((c, i) => list.findIndex(x => x.name === c.name) === i);
 const songChords = s => uniqChords(songParts(s).flatMap(p => p.seq));
 function spoken(ch) {
@@ -311,10 +343,24 @@ function tone(midi, when, len, vol) {
   o.connect(g).connect(ac.destination);
   o.start(when); o.stop(when + len + 0.05);
 }
+/* Klavierähnlicher Klang aus mehreren Obertönen, die unterschiedlich schnell ausklingen. */
+function piano(midi, when, vol) {
+  const f = 440 * Math.pow(2, (midi - 69) / 12), out = ac.createGain();
+  out.gain.value = vol; out.connect(ac.destination);
+  for (let k = 1; k <= 6; k++) {
+    const o = ac.createOscillator(), g = ac.createGain(), len = 2.2 / Math.sqrt(k);
+    o.frequency.value = f * k * (1 + 0.0004 * k * k);
+    g.gain.setValueAtTime(0, when);
+    g.gain.linearRampToValueAtTime(1 / Math.pow(k, 1.3), when + 0.006);
+    g.gain.exponentialRampToValueAtTime(0.0008, when + len);
+    o.connect(g).connect(out);
+    o.start(when); o.stop(when + len + 0.05);
+  }
+}
 function playChord(ch) {
   audio();
-  det.mute = performance.now() + 1700;
-  ch.notes.forEach(n => tone(n, ac.currentTime, 1.4, 0.16));
+  det.mute = performance.now() + 2300;
+  (ch.lh ? [ch.lh[0]] : []).concat(ch.notes).forEach(n => piano(n, ac.currentTime, 0.2));
 }
 let noiseBuf = null;
 function noiseHit(when, len, type, f, vol) {
@@ -496,14 +542,21 @@ function streakNow() {
   return data.streak.last === today() || data.streak.last === ys ? data.streak.n : 0;
 }
 
+const COVERS = ['#ff8a5c,#ffb347', '#5c8aff,#6fd3ff', '#3fbf8f,#9be15d', '#b06cff,#ff7ad9', '#ff7a8a,#ffb347', '#4a3f9e,#6f63d9'];
+function songCard(s, i) {
+  return `<button class="song" data-a="song" data-id="${esc(s.id)}"><span class="cover" style="background:linear-gradient(135deg,${COVERS[i % COVERS.length]})">${s.icon || '🎵'}</span><span class="tx"><b>${esc(s.title)}</b><span class="soft">${esc(s.artist || songChords(s).map(c => c.name).join('  '))}</span></span><span class="st">${songStars(s.id)} / 12 ★</span></button>`;
+}
 function home() {
   stopGame();
   const doneToday = data.streak.last === today();
   app.innerHTML = `
     <div class="top"><h1>🎹 Milenas Klavier</h1><span class="pill">🔥 ${streakNow()}</span><span class="pill">★ ${totalStars()}</span></div>
     <button class="daily" data-a="daily"><b>${doneToday ? '✓ Tagesrunde geschafft' : 'Deine Tagesrunde'}</b>${doneToday ? 'Du kannst sie gern noch einmal spielen.' : 'Fünf Minuten: aufwärmen, Wechsel-Rekord, ein Stück mit Band.'}</button>
-    <h2>Lieder</h2>
-    ${allSongs().map(s => `<button class="song" data-a="song" data-id="${esc(s.id)}"><span><b>${esc(s.title)}</b><br><span class="soft">${esc(songChords(s).map(c => c.name).join('  '))}</span></span><span class="st">${songStars(s.id)} / 12 ★</span></button>`).join('')}
+    <h2>Poplieder</h2>
+    ${POP.map(songCard).join('')}
+    <h2>Übungsfolgen</h2>
+    ${BUILTIN.map(songCard).join('')}
+    ${data.songs.length ? '<h2>Eigene Lieder</h2>' + data.songs.map(songCard).join('') : ''}
     <button class="big" data-a="newsong" style="margin-top:16px">＋ Eigenes Lied anlegen</button>
     <h2>Abzeichen</h2>
     <div class="badges">${badges().map(b => `<span class="badge${b[1] ? ' got' : ''}">${b[0]}</span>`).join('')}</div>
@@ -530,7 +583,8 @@ function songPage(id) {
   app.innerHTML = `
     <button class="back" data-a="home">‹ Alle Lieder</button>
     <h1>${esc(s.title)}</h1>
-    <p class="soft">${esc(s.hint || 'Dein eigenes Lied.')}</p>
+    <p class="soft">${s.artist ? esc(s.artist) + '. ' : ''}${esc(s.hint || 'Dein eigenes Lied.')}</p>
+    ${s.easy ? `<div class="card"><label>Tonart</label><div class="seg"><button data-a="tr" data-id="${esc(id)}" data-v="0" class="${data.tr[id] ? '' : 'sel'}">Wie im Lied</button><button data-a="tr" data-id="${esc(id)}" data-v="1" class="${data.tr[id] ? 'sel' : ''}">Leichter</button></div><p class="soft">${data.tr[id] ? 'Weniger schwarze Tasten. Passt nicht zur Aufnahme, also ohne das Lied im Hintergrund üben.' : 'In dieser Tonart kannst du zum Lied mitspielen.'}</p></div>` : ''}
     <div class="card"><b>Akkorde:</b> ${esc(chords.map(c => c.name).join('  ·  '))}
       ${parts.length > 1 ? `<div class="seg">${parts.map((p, i) => `<button data-a="part" data-id="${esc(id)}" data-v="${i}" class="${i === sel ? 'sel' : ''}">${esc(p.name)}</button>`).join('')}</div><p class="soft">Schritt 2 und 3 üben den gewählten Teil: ${esc(parts[sel].seq.map(c => c.name).join(' '))}</p>` : ''}
     </div>
@@ -540,7 +594,8 @@ function songPage(id) {
     ${step(4, 'Auf die Bühne', 'Das ganze Lied mit Lichtshow und Aufnahme')}
     <div class="card">
       <label for="tempo">Tempo: <span id="tv">${tempoOf(s)}</span> Schläge pro Minute</label>
-      <input type="range" id="tempo" min="40" max="140" step="2" value="${tempoOf(s)}" data-id="${esc(id)}">
+      <input type="range" id="tempo" min="40" max="150" step="2" value="${tempoOf(s)}" data-id="${esc(id)}">
+      ${s.orig ? `<p class="soft">Das Lied selbst hat ${s.orig} Schläge pro Minute. Fang langsamer an und steigere dich.</p>` : ''}
     </div>
     <div class="card">
       <label>Deine Stufe: ${lvl}. ${LEVELS[lvl - 1][0]}</label>
@@ -552,7 +607,7 @@ function songPage(id) {
     <h2>⚡ Wechsel-Rekord</h2>
     <p class="soft">Wie oft schaffst du den Wechsel in einer Minute?</p>
     ${pairs.map(p => `<button class="song" data-a="record" data-id="${esc(id)}" data-x="${esc(p.a)}" data-y="${esc(p.b)}"><b>${esc(p.a)} ↔ ${esc(p.b)}</b><span class="st">${data.rec[p.k] ? 'Rekord ' + data.rec[p.k] : 'noch kein Rekord'}</span></button>`).join('')}
-    ${s.id.startsWith('b') ? '' : `<button class="wide" data-a="del" data-id="${esc(id)}">Dieses Lied löschen</button>`}`;
+    ${!s.id.startsWith('e') ? '' : `<button class="wide" data-a="del" data-id="${esc(id)}">Dieses Lied löschen</button>`}`;
 }
 
 function shell(o) {
@@ -637,16 +692,34 @@ function tempoGame(o) {
   const beatMs = 60000 / o.tempo, total = o.bars.length, lvl = o.lvl || 1;
   const pat = { rh:o.pat === 4 ? [0,1,2,3] : o.pat === 2 ? [0,2] : [0], lh:lvl === 4 ? [0,2] : lvl >= 2 ? [0] : [] };
   shell({ title:o.title, id:o.id, backLabel:o.backLabel, beats:pat, stage:o.stage });
-  showChord(o.bars[0].ch, o.bars[1] ? o.bars[1].ch : null);
+  const slots = [];
+  let acc = 0;
+  o.bars.forEach(b => { const len = b.ch.beats || 4; slots.push({ ch:b.ch, label:b.label, start:acc, len }); acc += len; });
+  const beatsAll = acc, res = [];
+  const slotAt = q => slots.findIndex(x => q >= x.start && q < x.start + x.len);
+  const lane = cur => {
+    const from = Math.max(0, Math.min(cur - 1, slots.length - 6));
+    $('next').innerHTML = slots.slice(from, from + 6).map((x, j) => {
+      const i = from + j;
+      return `<span class="${i === cur ? 'cur' : res[i] === true ? 'hit' : res[i] === false ? 'miss' : ''}${x.len < 4 ? ' half' : ''}">${esc(x.ch.name)}</span>`;
+    }).join('');
+  };
+  $('next').className = 'next lane';
+  showChord(slots[0].ch); lane(0);
   $('msg').textContent = 'Ich zähle vier Schläge vor …';
   const sched = (t, k) => {
     if (!ac) return;
-    const bar = Math.floor(k / 4) - 1, b = k % 4;
-    if (bar >= total) return;
-    bandBeat(ac.currentTime + Math.max(0, (game.t0 + k * beatMs - t) / 1000), beatMs / 1000, b, bar < 0, bar >= 0 && b > 0 && b < 3 && game.hit && !game.ch.bass ? game.ch : null);
+    const q = k - 4;
+    if (q >= beatsAll) return;
+    let bassCh = null;
+    if (q >= 0) {
+      const i = slotAt(q), x = slots[i], inside = q - x.start;
+      if (i === game.cur && game.hit && inside > 0 && inside < x.len - 1 && !x.ch.bass) bassCh = x.ch;
+    }
+    bandBeat(ac.currentTime + Math.max(0, (game.t0 + k * beatMs - t) / 1000), beatMs / 1000, k % 4, q < 0, bassCh);
   };
   game = {
-    t0:0, k:-1, cur:-1, hit:false, hits:0, ch:o.bars[0].ch, pulse:0,
+    t0:0, k:-1, cur:-1, hit:false, hits:0, ch:slots[0].ch, pulse:0, first:false,
     update(t, h) {
       if (!this.t0) {
         const intro = data.voice && 'speechSynthesis' in window;
@@ -659,16 +732,16 @@ function tempoGame(o) {
       if (k !== this.k) {
         this.k = k; sched(t, k + 1); this.pulse = 1;
         document.querySelectorAll('#beats span').forEach((d, i) => d.classList.toggle('on', i === k % 4));
-        if (k % 4 === 0) {
-          const bar = k / 4 - 1;
-          if (bar >= 1 && !this.hit) flash(false);
-          if (bar >= total) return o.done({ hits:this.hits, total });
-          if (bar >= 0) {
-            this.cur = bar; this.hit = false; this.ch = o.bars[bar].ch;
-            showChord(this.ch, o.bars[bar + 1] ? o.bars[bar + 1].ch : null);
-            expectChord(this.ch);
-            $('msg').textContent = o.bars[bar].label || '';
-            $('bar').style.width = (100 * bar / total) + '%';
+        const q = k - 4;
+        if (q >= beatsAll) { res[this.cur] = this.hit; return o.done({ hits:this.hits, total }); }
+        if (q >= 0) {
+          const i = slotAt(q);
+          if (i !== this.cur) {
+            if (this.cur >= 0) { res[this.cur] = this.hit; if (!this.hit) flash(false); }
+            this.cur = i; this.hit = false; this.ch = slots[i].ch;
+            showChord(this.ch); expectChord(this.ch); lane(i);
+            $('msg').textContent = slots[i].label || '';
+            $('bar').style.width = (100 * slots[i].start / beatsAll) + '%';
           }
         }
       }
@@ -854,7 +927,8 @@ function newSong(msg, vals) {
       C = C-Dur, Am = a-Moll, G7, Cmaj7, Dm7, Dsus4, Asus2, Hdim<br>
       F# = Fis, Bb = B (mit der schwarzen Taste)<br>
       H und B bedeuten hier beide den Ton H, so wie in den meisten Akkordsammlungen im Internet. Für den deutschen Ton B schreibst du Bb.<br>
-      Ein Akkord gilt immer einen Takt lang. Soll er zwei Takte dauern, schreib ihn zweimal.
+      Ein Akkord gilt immer einen Takt lang. Soll er zwei Takte dauern, schreib ihn zweimal.<br>
+      Teilen sich zwei Akkorde einen Takt, setz einen Punkt dazwischen: F.G
     </div>`;
 }
 function saveSong() {
@@ -864,7 +938,7 @@ function saveSong() {
   chords.split(/\n+/).map(l => l.trim()).filter(Boolean).forEach((line, i) => {
     const m = /^([^:]{1,30}):(.*)$/.exec(line), p = parseSeq(m ? m[2] : line);
     bad.push(...p.bad);
-    if (p.seq.length) parts.push({ name:m ? m[1].trim() : 'Teil ' + (i + 1), chords:p.seq.map(c => c.name).join(' ') });
+    if (p.seq.length) parts.push({ name:m ? m[1].trim() : 'Teil ' + (i + 1), chords:p.tokens.join(' ') });
   });
   if (bad.length) return newSong('Diese Akkorde kenne ich nicht: ' + bad.join(', '), vals);
   if (!parts.length) return newSong('Trag mindestens einen Akkord ein.', vals);
@@ -906,6 +980,7 @@ const actions = {
   part:d => { partSel[d.id] = +d.v; songPage(d.id); },
   pat:d => { data.pat[d.id] = +d.v; save(); songPage(d.id); },
   lvl:d => { data.lvl[d.id] = +d.v; save(); songPage(d.id); },
+  tr:d => { data.tr[d.id] = +d.v; save(); songPage(d.id); },
   listen:() => { if (game && game.ch) playChord(game.ch); },
   skip:() => { if (game && game.advance && !game.hold) game.advance(performance.now(), false); },
   del:d => { if (confirm('Dieses Lied wirklich löschen?')) { data.songs = data.songs.filter(s => s.id !== d.id); delete data.stars[d.id]; save(); home(); } }
