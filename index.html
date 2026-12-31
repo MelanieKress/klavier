@@ -227,21 +227,25 @@ async function startMic() {
   try {
     micStream = await navigator.mediaDevices.getUserMedia({ audio:{ echoCancellation:false, noiseSuppression:false, autoGainControl:false } });
     const src = ac.createMediaStreamSource(micStream);
-    analyser = ac.createAnalyser();
-    analyser.fftSize = 16384;
-    analyser.smoothingTimeConstant = 0.5;
-    src.connect(analyser);
-    analyserLow = ac.createAnalyser();                          // feiner aufgelöst, für den tiefen Ton der linken Hand
-    analyserLow.fftSize = 32768;
-    analyserLow.smoothingTimeConstant = 0.3;
-    src.connect(analyserLow);
+    const sink = ac.createGain();                               // stumm, aber nötig: Safari rechnet nur, was am Ausgang hängt
+    sink.gain.value = 0; sink.connect(ac.destination);
+    const makeAnalyser = (sizes, smooth) => {
+      const a = ac.createAnalyser();
+      for (const size of sizes) { try { a.fftSize = size; break; } catch (e) {} }
+      a.smoothingTimeConstant = smooth;
+      src.connect(a); a.connect(sink);
+      return a;
+    };
+    analyser = makeAnalyser([16384, 8192, 4096, 2048], 0.5);
+    analyserLow = makeAnalyser([32768, 16384, 8192, 4096, 2048], 0.3);   // feiner aufgelöst, für den tiefen Ton der linken Hand
     freqLow = new Float32Array(analyserLow.frequencyBinCount);
     freq = new Float32Array(analyser.frequencyBinCount);
-    wave = new Float32Array(2048);
+    wave = new Float32Array(Math.min(2048, analyser.fftSize));
     micOn = true;
   } catch (e) {}
   return micOn;
 }
+let noiseFloor = 0.001;
 function hear() {
   analyser.getFloatFrequencyData(freq);
   analyser.getFloatTimeDomainData(wave);
@@ -258,7 +262,8 @@ function hear() {
     chroma[m % 12] += Math.pow(10, db / 20);
   }
   const max = Math.max(...chroma) || 1;
-  return { rms, loud:rms > 0.005, chroma:chroma.map(v => v / max) };
+  noiseFloor = Math.min(noiseFloor * 1.003 + 1e-7, Math.max(rms, 0.0002));   // Grundrauschen des Raums, passt sich an
+  return { rms, loud:rms > Math.max(0.0015, noiseFloor * 3), chroma:chroma.map(v => v / max) };
 }
 const TOL = [ { extra:2, min:0.22 }, { extra:1, min:0.33 }, { extra:0, min:0.45 } ];
 function matches(chroma, pcs) {
@@ -960,9 +965,10 @@ function testPage() {
     earOn = true;
     game = { ch:null, update(t, h) {
       if (!h || !$('msg')) return;
-      if (!h.loud) { $('msg').textContent = 'Ich höre gerade nichts.'; return; }
+      const lvl = Math.min(100, Math.round(h.rms * 1500));
+      if (!h.loud) { $('msg').textContent = `Ich höre gerade nichts. (Pegel ${lvl})`; return; }
       const top = h.chroma.map((v, i) => [v, i]).filter(x => x[0] >= 0.5).sort((a, b) => b[0] - a[0]).slice(0, 4).map(x => DE[x[1]]);
-      $('msg').textContent = 'Ich höre: ' + top.join(', ');
+      $('msg').textContent = `Ich höre: ${top.join(', ')} (Pegel ${lvl})`;
     } };
   });
 }
