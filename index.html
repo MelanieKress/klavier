@@ -254,7 +254,7 @@ function hear() {
   const rms = Math.sqrt(sum / wave.length);
   const binHz = ac.sampleRate / analyser.fftSize;
   const chroma = new Array(12).fill(0);
-  for (let m = 48; m <= 88; m++) {
+  for (let m = 43; m <= 96; m++) {
     const f = 440 * Math.pow(2, (m - 69) / 12), b = Math.round(f / binHz);
     const half = Math.max(1, Math.round(f * 0.02 / binHz));   // verzeiht ein leicht verstimmtes Klavier
     let db = -200;
@@ -265,11 +265,19 @@ function hear() {
   noiseFloor = Math.min(noiseFloor * 1.003 + 1e-7, Math.max(rms, 0.0002));   // Grundrauschen des Raums, passt sich an
   return { rms, loud:rms > Math.max(0.0015, noiseFloor * 3), chroma:chroma.map(v => v / max) };
 }
-const TOL = [ { extra:2, min:0.22 }, { extra:1, min:0.33 }, { extra:0, min:0.45 } ];
+const TOL = [ { min:0.18, out:1.3 }, { min:0.25, out:1.0 }, { min:0.35, out:0.75 } ];
+/* Stimmt der Akkord? Egal in welcher Lage er gespielt wird. Tiefe Töne bringen Obertöne mit
+   (Quinte und große Terz über jedem Ton), die zählen deshalb nicht als falsche Töne. */
 function matches(chroma, pcs) {
-  const tol = TOL[data.tol];
-  const top = chroma.map((v, i) => [v, i]).sort((a, b) => b[0] - a[0]).slice(0, pcs.length + tol.extra).map(x => x[1]);
-  return pcs.every(p => top.includes(p) && chroma[p] >= tol.min);
+  const tol = TOL[data.tol], ok = new Set(pcs);
+  let weakest = 1;
+  for (const p of pcs) {
+    if (chroma[p] < tol.min) return false;
+    weakest = Math.min(weakest, chroma[p]);
+    ok.add((p + 7) % 12); ok.add((p + 4) % 12);
+  }
+  for (let p = 0; p < 12; p++) if (!ok.has(p) && chroma[p] >= weakest * tol.out) return false;
+  return true;
 }
 /* Hört nach, ob unter dem Akkord der tiefe Ton der linken Hand klingt. */
 function bassThere(ch) {
